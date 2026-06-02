@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Room Display</title>
+  <style>
+    /* ── Reset & base ── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:          #0d1117;
+      --surface:     #161b22;
+      --surface2:    #1f2937;
+      --border:      #30363d;
+      --accent:      #3b82f6;
+      --accent-dim:  #1d4ed8;
+      --available:   #22c55e;
+      --busy:        #ef4444;
+      --text:        #e6edf3;
+      --text-muted:  #8b949e;
+      --text-dim:    #6e7681;
+
+      /* Configurable via settings */
+      --accent-color: #3b82f6;
+    }
+
+    html, body {
+      width: 100%; height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* ── Layout ── */
+    #app {
+      display: flex;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    /* Left panel: 33% */
+    #left-panel {
+      width: 33.333%;
+      height: 100%;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    #left-header {
+      padding: 20px 24px 14px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    #room-name {
+      font-size: clamp(1rem, 2.2vw, 1.4rem);
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+
+    #today-date {
+      font-size: clamp(0.7rem, 1.2vw, 0.9rem);
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    #schedule-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 0;
+    }
+
+    #schedule-list::-webkit-scrollbar { width: 4px; }
+    #schedule-list::-webkit-scrollbar-track { background: transparent; }
+    #schedule-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    .event-item {
+      padding: 12px 24px;
+      margin: 2px 8px;
+      border-radius: 8px;
+      cursor: default;
+      transition: background 0.15s;
+      position: relative;
+    }
+
+    .event-item::before {
+      content: '';
+      position: absolute;
+      left: 8px;
+      top: 12px;
+      bottom: 12px;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--text-dim);
+    }
+
+    .event-item.is-current::before { background: var(--accent); }
+    .event-item.is-current { background: rgba(59, 130, 246, 0.08); }
+    .event-item.is-past { opacity: 0.45; }
+
+    .event-time {
+      font-size: clamp(0.65rem, 1.1vw, 0.78rem);
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      margin-bottom: 3px;
+    }
+
+    .event-title {
+      font-size: clamp(0.75rem, 1.3vw, 0.95rem);
+      font-weight: 600;
+      color: var(--text);
+      line-height: 1.3;
+    }
+
+    .event-organizer {
+      font-size: clamp(0.65rem, 1vw, 0.78rem);
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .event-item.is-current .event-title { color: #93c5fd; }
+
+    .no-events {
+      padding: 32px 24px;
+      text-align: center;
+      color: var(--text-dim);
+      font-size: 0.9rem;
+    }
+
+    /* Right panel: 67% */
+    #right-panel {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Clock section — top third of right panel */
+    #clock-section {
+      flex: 0 0 33.333%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      position: relative;
+      background: var(--bg);
+    }
+
+    #clock {
+      font-size: clamp(3rem, 8vw, 7rem);
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      line-height: 1;
+    }
+
+    #clock-ampm {
+      font-size: clamp(1rem, 2.5vw, 2rem);
+      font-weight: 400;
+      color: var(--text-muted);
+      margin-left: 8px;
+    }
+
+    #clock-row {
+      display: flex;
+      align-items: baseline;
+    }
+
+    #clock-date {
+      font-size: clamp(0.8rem, 1.5vw, 1.1rem);
+      color: var(--text-muted);
+      margin-top: 8px;
+      letter-spacing: 0.02em;
+    }
+
+    .tap-hint {
+      position: absolute;
+      bottom: 8px;
+      right: 12px;
+      font-size: 0.62rem;
+      color: var(--text-dim);
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    #clock-section:hover .tap-hint { opacity: 1; }
+
+    /* Status section — bottom two thirds of right panel */
+    #status-section {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 48px;
+      position: relative;
+    }
+
+    #status-badge {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 20px;
+      border-radius: 999px;
+      font-size: clamp(0.8rem, 1.4vw, 1rem);
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 24px;
+    }
+
+    #status-badge.available {
+      background: rgba(34, 197, 94, 0.15);
+      color: var(--available);
+      border: 1px solid rgba(34, 197, 94, 0.3);
+    }
+
+    #status-badge.busy {
+      background: rgba(239, 68, 68, 0.15);
+      color: var(--busy);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .status-dot.pulse {
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(0.8); }
+    }
+
+    #main-event-title {
+      font-size: clamp(1.5rem, 4vw, 3rem);
+      font-weight: 700;
+      color: var(--text);
+      text-align: center;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      margin-bottom: 16px;
+    }
+
+    #main-event-title.available-text {
+      color: var(--available);
+    }
+
+    #main-event-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .meta-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-muted);
+      font-size: clamp(0.85rem, 1.6vw, 1.1rem);
+    }
+
+    .meta-icon {
+      width: 18px;
+      height: 18px;
+      opacity: 0.6;
+      flex-shrink: 0;
+    }
+
+    #next-meeting-note {
+      margin-top: 24px;
+      padding: 12px 24px;
+      background: var(--surface2);
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      text-align: center;
+      font-size: clamp(0.78rem, 1.3vw, 0.95rem);
+      color: var(--text-muted);
+    }
+
+    #next-meeting-note strong { color: var(--text); }
+
+    /* Progress bar */
+    #progress-bar-wrap {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 4px;
+      background: var(--surface2);
+    }
+
+    #progress-bar {
+      height: 100%;
+      background: var(--accent);
+      transition: width 30s linear;
+    }
+
+    /* ── Settings overlay ── */
+    #settings-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.75);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      backdrop-filter: blur(6px);
+    }
+
+    #settings-overlay.open { display: flex; }
+
+    #settings-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px;
+      width: min(520px, 90vw);
+      max-height: 80vh;
+      overflow-y: auto;
+    }
+
+    #settings-panel h2 {
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 24px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .settings-group {
+      margin-bottom: 20px;
+    }
+
+    .settings-group label {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      margin-bottom: 6px;
+    }
+
+    .settings-group input[type="text"],
+    .settings-group input[type="color"],
+    .settings-group select {
+      width: 100%;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-size: 0.9rem;
+      padding: 10px 12px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    .settings-group input[type="text"]:focus,
+    .settings-group select:focus {
+      border-color: var(--accent);
+    }
+
+    .settings-group input[type="color"] {
+      padding: 4px 8px;
+      height: 44px;
+      cursor: pointer;
+    }
+
+    .settings-hint {
+      font-size: 0.72rem;
+      color: var(--text-dim);
+      margin-top: 4px;
+    }
+
+    .settings-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 28px;
+    }
+
+    .btn {
+      padding: 10px 20px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      transition: opacity 0.15s, transform 0.1s;
+    }
+
+    .btn:active { transform: scale(0.97); }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      flex: 1;
+    }
+
+    .btn-secondary {
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.15);
+      color: var(--busy);
+      border: 1px solid rgba(239,68,68,0.25);
+    }
+
+    /* Tap flash feedback */
+    .tap-flash {
+      position: fixed;
+      inset: 0;
+      background: rgba(59,130,246,0.08);
+      pointer-events: none;
+      animation: tapFlash 0.3s ease forwards;
+      z-index: 50;
+    }
+
+    @keyframes tapFlash {
+      0% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+
+    /* Error / loading states */
+    #error-banner {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(239,68,68,0.15);
+      border: 1px solid rgba(239,68,68,0.3);
+      color: var(--busy);
+      padding: 8px 20px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      display: none;
+      z-index: 60;
+    }
+
+    /* Refresh indicator */
+    #refresh-dot {
+      position: fixed;
+      top: 10px;
+      right: 12px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--available);
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    #refresh-dot.active { opacity: 1; animation: pulse 0.8s ease; }
+  </style>
+</head>
+<body>
+
+<div id="app">
+
+  <!-- LEFT: Schedule for the day -->
+  <div id="left-panel">
+    <div id="left-header">
+      <div id="room-name">Conference Room</div>
+      <div id="today-date"></div>
+    </div>
+    <div id="schedule-list">
+      <div class="no-events">Loading schedule…</div>
+    </div>
+  </div>
+
+  <!-- RIGHT: Clock + Current booking -->
+  <div id="right-panel">
+
+    <div id="clock-section" title="Triple-tap to open settings">
+      <div id="clock-row">
+        <span id="clock"></span>
+        <span id="clock-ampm"></span>
+      </div>
+      <div id="clock-date"></div>
+      <div class="tap-hint">⚙ tap 3× for settings</div>
+    </div>
+
+    <div id="status-section">
+      <div id="status-badge" class="available">
+        <span class="status-dot pulse"></span>
+        <span id="status-text">Available</span>
+      </div>
+      <div id="main-event-title" class="available-text">Available</div>
+      <div id="main-event-meta"></div>
+      <div id="next-meeting-note" style="display:none"></div>
+      <div id="progress-bar-wrap" style="display:none">
+        <div id="progress-bar" style="width:0%"></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Settings overlay -->
+<div id="settings-overlay">
+  <div id="settings-panel">
+    <h2>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      Display Settings
+    </h2>
+
+    <div class="settings-group">
+      <label>Room Name</label>
+      <input type="text" id="s-room-name" placeholder="Conference Room A" />
+    </div>
+
+    <div class="settings-group">
+      <label>Calendar iCal / ICS URL</label>
+      <input type="text" id="s-ical-url" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" />
+      <div class="settings-hint">
+        In Google Calendar → Settings → your calendar → "Secret address in iCal format"
+        <br>For shared/public calendars use "Public address in iCal format"
+      </div>
+    </div>
+
+    <div class="settings-group">
+      <label>CORS Proxy URL <span style="font-weight:400;text-transform:none">(optional — needed if calendar is blocked)</span></label>
+      <input type="text" id="s-proxy-url" placeholder="https://corsproxy.io/?" />
+      <div class="settings-hint">
+        If the calendar fails to load, a CORS proxy is needed. Leave blank to try direct first.
+        Example: <code style="font-size:0.75rem;color:var(--text-muted)">https://corsproxy.io/?</code>
+      </div>
+    </div>
+
+    <div class="settings-group">
+      <label>Accent Color</label>
+      <input type="color" id="s-accent-color" value="#3b82f6" />
+    </div>
+
+    <div class="settings-group">
+      <label>Refresh Interval</label>
+      <select id="s-refresh">
+        <option value="60">Every 1 minute</option>
+        <option value="120">Every 2 minutes</option>
+        <option value="300" selected>Every 5 minutes</option>
+        <option value="600">Every 10 minutes</option>
+      </select>
+    </div>
+
+    <div class="settings-group">
+      <label>Time Format</label>
+      <select id="s-timeformat">
+        <option value="12" selected>12-hour (2:34 PM)</option>
+        <option value="24">24-hour (14:34)</option>
+      </select>
+    </div>
+
+    <div class="settings-actions">
+      <button class="btn btn-secondary" onclick="closeSettings()">Cancel</button>
+      <button class="btn btn-danger" onclick="testCalendar()">Test Calendar</button>
+      <button class="btn btn-primary" onclick="saveSettings()">Save &amp; Apply</button>
+    </div>
+  </div>
+</div>
+
+<div id="error-banner"></div>
+<div id="refresh-dot"></div>
+
+<script>
+// ─────────────────────────────────────────────
+//  State
+// ─────────────────────────────────────────────
+const DEFAULT_SETTINGS = {
+  roomName: 'Conference Room',
+  icalUrl: '',
+  proxyUrl: '',
+  accentColor: '#3b82f6',
+  refresh: 300,
+  timeFormat: '12',
+};
+
+let settings = { ...DEFAULT_SETTINGS };
+let events = [];
+let clockTapCount = 0;
+let clockTapTimer = null;
+let refreshTimer = null;
+
+// ─────────────────────────────────────────────
+//  Persistence
+// ─────────────────────────────────────────────
+function loadSettings() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('roomSettings') || 'null');
+    if (saved) settings = { ...DEFAULT_SETTINGS, ...saved };
+  } catch(e) {}
+  // Also try localStorage as fallback
+  try {
+    const saved2 = JSON.parse(localStorage.getItem('roomSettings') || 'null');
+    if (saved2) settings = { ...DEFAULT_SETTINGS, ...saved2 };
+  } catch(e) {}
+}
+
+function persistSettings() {
+  const s = JSON.stringify(settings);
+  try { sessionStorage.setItem('roomSettings', s); } catch(e) {}
+  try { localStorage.setItem('roomSettings', s); } catch(e) {}
+}
+
+// ─────────────────────────────────────────────
+//  Clock
+// ─────────────────────────────────────────────
+function formatTime(date) {
+  if (settings.timeFormat === '24') {
+    return {
+      time: date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
+      ampm: ''
+    };
+  }
+  const raw = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
+  const parts = raw.match(/^(\d+:\d+)\s*(AM|PM)$/i);
+  if (parts) return { time: parts[1], ampm: parts[2].toUpperCase() };
+  return { time: raw, ampm: '' };
+}
+
+function formatDate(date) {
+  return date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+}
+
+function formatDateShort(date) {
+  return date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+function tickClock() {
+  const now = new Date();
+  const { time, ampm } = formatTime(now);
+  document.getElementById('clock').textContent = time;
+  document.getElementById('clock-ampm').textContent = ampm ? ' ' + ampm : '';
+  document.getElementById('clock-date').textContent = formatDate(now);
+  document.getElementById('today-date').textContent = formatDateShort(now);
+}
+
+// ─────────────────────────────────────────────
+//  iCal parsing (lightweight)
+// ─────────────────────────────────────────────
+function parseIcal(text) {
+  // Unfold continued lines
+  text = text.replace(/\r\n[ \t]/g, '').replace(/\r/g, '');
+  const lines = text.split('\n');
+  const parsed = [];
+  let current = null;
+
+  for (let line of lines) {
+    if (line === 'BEGIN:VEVENT') {
+      current = {};
+    } else if (line === 'END:VEVENT' && current) {
+      if (current.dtstart && current.dtend && current.summary) {
+        parsed.push(current);
+      }
+      current = null;
+    } else if (current) {
+      // Handle property parameters like DTSTART;TZID=...
+      const colonIdx = line.indexOf(':');
+      if (colonIdx < 0) continue;
+      const key = line.substring(0, colonIdx).split(';')[0].toUpperCase();
+      const val = line.substring(colonIdx + 1);
+
+      if (key === 'SUMMARY') current.summary = val.replace(/\\n/g, ' ').replace(/\\,/g, ',').replace(/\\\\/g, '\\');
+      else if (key === 'DTSTART') current.dtstart = parseIcalDate(line.substring(colonIdx + 1), line.substring(0, colonIdx));
+      else if (key === 'DTEND') current.dtend = parseIcalDate(line.substring(colonIdx + 1), line.substring(0, colonIdx));
+      else if (key === 'ORGANIZER') {
+        current.organizer = val.replace(/^.*CN=/i, '').replace(/;.*$/, '').replace(/mailto:/i, '').replace(/"/g, '');
+      }
+      else if (key === 'DESCRIPTION') current.description = val;
+    }
+  }
+  return parsed;
+}
+
+function parseIcalDate(val, prop) {
+  // All-day: YYYYMMDD
+  if (/^\d{8}$/.test(val)) {
+    const y = val.substr(0,4), m = val.substr(4,2), d = val.substr(6,2);
+    return new Date(`${y}-${m}-${d}T00:00:00`);
+  }
+  // UTC: YYYYMMDDTHHmmssZ
+  if (/Z$/.test(val)) {
+    return new Date(val.replace(
+      /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/,
+      '$1-$2-$3T$4:$5:$6Z'
+    ));
+  }
+  // Local / with TZID (treat as local)
+  return new Date(val.replace(
+    /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/,
+    '$1-$2-$3T$4:$5:$6'
+  ));
+}
+
+function todaysEvents(allEvents) {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+  const todayEnd   = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
+
+  return allEvents
+    .filter(e => e.dtstart <= todayEnd && e.dtend >= todayStart)
+    .sort((a, b) => a.dtstart - b.dtstart);
+}
+
+// ─────────────────────────────────────────────
+//  Calendar fetch
+// ─────────────────────────────────────────────
+async function fetchCalendar() {
+  if (!settings.icalUrl) {
+    renderDemo();
+    return;
+  }
+
+  const urls = [];
+  if (settings.proxyUrl) urls.push(settings.proxyUrl + encodeURIComponent(settings.icalUrl));
+  urls.push(settings.icalUrl); // direct
+
+  let lastErr = null;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (!text.includes('BEGIN:VCALENDAR')) throw new Error('Not a valid iCal file');
+      events = parseIcal(text);
+      showRefreshDot();
+      hideError();
+      renderAll();
+      return;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+
+  showError('Calendar fetch failed: ' + lastErr.message + ' — check settings or add a CORS proxy URL');
+}
+
+function showRefreshDot() {
+  const d = document.getElementById('refresh-dot');
+  d.classList.add('active');
+  setTimeout(() => d.classList.remove('active'), 1000);
+}
+
+function showError(msg) {
+  const el = document.getElementById('error-banner');
+  el.textContent = msg;
+  el.style.display = 'block';
+  setTimeout(() => el.style.display = 'none', 8000);
+}
+
+function hideError() {
+  document.getElementById('error-banner').style.display = 'none';
+}
+
+// ─────────────────────────────────────────────
+//  Demo mode (no calendar set)
+// ─────────────────────────────────────────────
+function renderDemo() {
+  const now = new Date();
+  const y = now.getFullYear(), mo = now.getMonth(), d = now.getDate();
+
+  // Fabricate some events for today
+  events = [
+    {
+      summary: 'Team Standup',
+      organizer: 'Sarah Chen',
+      dtstart: new Date(y, mo, d,  9,  0),
+      dtend:   new Date(y, mo, d,  9, 30),
+    },
+    {
+      summary: 'Product Review',
+      organizer: 'James Miller',
+      dtstart: new Date(y, mo, d, 10, 30),
+      dtend:   new Date(y, mo, d, 12,  0),
+    },
+    {
+      summary: 'Lunch & Learn: AI Tools',
+      organizer: 'Maria Santos',
+      dtstart: new Date(y, mo, d, 12, 30),
+      dtend:   new Date(y, mo, d, 13, 30),
+    },
+    {
+      summary: 'Q3 Planning',
+      organizer: 'David Park',
+      dtstart: new Date(y, mo, d, 14,  0),
+      dtend:   new Date(y, mo, d, 15, 30),
+    },
+    {
+      summary: '1:1 Engineering',
+      organizer: 'Lisa Thompson',
+      dtstart: new Date(y, mo, d, 16,  0),
+      dtend:   new Date(y, mo, d, 16, 45),
+    },
+  ];
+  renderAll();
+}
+
+// ─────────────────────────────────────────────
+//  Render
+// ─────────────────────────────────────────────
+function formatEventTime(start, end) {
+  const fmt = d => d.toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: settings.timeFormat === '12'
+  });
+  return `${fmt(start)} – ${fmt(end)}`;
+}
+
+function renderSchedule(today) {
+  const list = document.getElementById('schedule-list');
+  if (today.length === 0) {
+    list.innerHTML = '<div class="no-events">No meetings today</div>';
+    return;
+  }
+
+  const now = new Date();
+  list.innerHTML = today.map(ev => {
+    const isPast    = ev.dtend < now;
+    const isCurrent = ev.dtstart <= now && ev.dtend >= now;
+    let cls = 'event-item';
+    if (isCurrent) cls += ' is-current';
+    else if (isPast) cls += ' is-past';
+
+    return `
+      <div class="${cls}">
+        <div class="event-time">${formatEventTime(ev.dtstart, ev.dtend)}</div>
+        <div class="event-title">${escHtml(ev.summary)}</div>
+        ${ev.organizer ? `<div class="event-organizer">${escHtml(ev.organizer)}</div>` : ''}
+      </div>`;
+  }).join('');
+
+  // Scroll current event into view
+  const current = list.querySelector('.is-current');
+  if (current) current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function renderStatus(today) {
+  const now = new Date();
+  const badge   = document.getElementById('status-badge');
+  const dot     = badge.querySelector('.status-dot');
+  const badgeTxt = document.getElementById('status-text');
+  const title   = document.getElementById('main-event-title');
+  const meta    = document.getElementById('main-event-meta');
+  const nextBox = document.getElementById('next-meeting-note');
+  const pbWrap  = document.getElementById('progress-bar-wrap');
+  const pb      = document.getElementById('progress-bar');
+
+  const current = today.find(e => e.dtstart <= now && e.dtend >= now);
+  const next    = today.find(e => e.dtstart > now);
+
+  if (current) {
+    badge.className = 'busy';
+    badge.innerHTML = `<span class="status-dot pulse"></span><span id="status-text">In Use</span>`;
+    title.textContent = current.summary;
+    title.className = '';
+
+    const metaRows = [];
+    if (current.organizer) {
+      metaRows.push(`<div class="meta-row">
+        <svg class="meta-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+        </svg>
+        ${escHtml(current.organizer)}
+      </div>`);
+    }
+    metaRows.push(`<div class="meta-row">
+      <svg class="meta-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+      </svg>
+      ${formatEventTime(current.dtstart, current.dtend)}
+    </div>`);
+
+    // Ends in
+    const minsLeft = Math.ceil((current.dtend - now) / 60000);
+    const endsIn = minsLeft === 1 ? '1 min' : minsLeft < 60
+      ? `${minsLeft} mins`
+      : `${Math.floor(minsLeft/60)}h ${minsLeft%60}m`;
+    metaRows.push(`<div class="meta-row" style="color:var(--busy);margin-top:4px">
+      <svg class="meta-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/>
+      </svg>
+      Ends in ${endsIn}
+    </div>`);
+
+    meta.innerHTML = metaRows.join('');
+
+    // Progress bar
+    const total = current.dtend - current.dtstart;
+    const elapsed = now - current.dtstart;
+    const pct = Math.min(100, Math.max(0, (elapsed / total) * 100));
+    pbWrap.style.display = 'block';
+    pb.style.width = pct + '%';
+
+    // Next meeting
+    if (next) {
+      const gap = Math.round((next.dtstart - current.dtend) / 60000);
+      nextBox.style.display = 'block';
+      nextBox.innerHTML = `Next: <strong>${escHtml(next.summary)}</strong> at <strong>${formatEventTime(next.dtstart, next.dtend)}</strong>`;
+    } else {
+      nextBox.style.display = 'none';
+    }
+
+  } else {
+    badge.className = 'available';
+    badge.innerHTML = `<span class="status-dot pulse"></span><span id="status-text">Available</span>`;
+    title.textContent = 'Available';
+    title.className = 'available-text';
+    meta.innerHTML = '';
+    pbWrap.style.display = 'none';
+
+    if (next) {
+      const minsUntil = Math.round((next.dtstart - now) / 60000);
+      let untilStr;
+      if (minsUntil < 60) untilStr = `${minsUntil} min${minsUntil !== 1 ? 's' : ''}`;
+      else {
+        const h = Math.floor(minsUntil / 60), m = minsUntil % 60;
+        untilStr = m ? `${h}h ${m}m` : `${h}h`;
+      }
+      nextBox.style.display = 'block';
+      nextBox.innerHTML = `Next: <strong>${escHtml(next.summary)}</strong> at <strong>${formatEventTime(next.dtstart, next.dtend)}</strong> (in ${untilStr})`;
+    } else {
+      nextBox.style.display = 'none';
+    }
+  }
+}
+
+function renderAll() {
+  const today = todaysEvents(events);
+  renderSchedule(today);
+  renderStatus(today);
+}
+
+function escHtml(str) {
+  return String(str)
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;');
+}
+
+// ─────────────────────────────────────────────
+//  Refresh loop
+// ─────────────────────────────────────────────
+function startRefresh() {
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(() => {
+    fetchCalendar();
+  }, (settings.refresh || 300) * 1000);
+}
+
+// ─────────────────────────────────────────────
+//  Settings panel
+// ─────────────────────────────────────────────
+function openSettings() {
+  document.getElementById('s-room-name').value   = settings.roomName;
+  document.getElementById('s-ical-url').value    = settings.icalUrl;
+  document.getElementById('s-proxy-url').value   = settings.proxyUrl || '';
+  document.getElementById('s-accent-color').value = settings.accentColor;
+  document.getElementById('s-refresh').value      = String(settings.refresh);
+  document.getElementById('s-timeformat').value   = settings.timeFormat;
+  document.getElementById('settings-overlay').classList.add('open');
+}
+
+function closeSettings() {
+  document.getElementById('settings-overlay').classList.remove('open');
+}
+
+function saveSettings() {
+  settings.roomName    = document.getElementById('s-room-name').value.trim() || 'Conference Room';
+  settings.icalUrl     = document.getElementById('s-ical-url').value.trim();
+  settings.proxyUrl    = document.getElementById('s-proxy-url').value.trim();
+  settings.accentColor = document.getElementById('s-accent-color').value;
+  settings.refresh     = parseInt(document.getElementById('s-refresh').value, 10);
+  settings.timeFormat  = document.getElementById('s-timeformat').value;
+
+  persistSettings();
+  applySettings();
+  closeSettings();
+  fetchCalendar();
+  startRefresh();
+}
+
+function applySettings() {
+  document.getElementById('room-name').textContent = settings.roomName;
+  document.documentElement.style.setProperty('--accent', settings.accentColor);
+  document.documentElement.style.setProperty('--accent-dim', settings.accentColor);
+}
+
+async function testCalendar() {
+  const url = document.getElementById('s-ical-url').value.trim();
+  const proxy = document.getElementById('s-proxy-url').value.trim();
+  if (!url) { alert('Please enter a calendar URL first.'); return; }
+
+  const btn = document.querySelector('.btn-danger');
+  btn.textContent = 'Testing…';
+  btn.disabled = true;
+
+  const urls = [];
+  if (proxy) urls.push(proxy + encodeURIComponent(url));
+  urls.push(url);
+
+  let ok = false;
+  for (const u of urls) {
+    try {
+      const res = await fetch(u, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (!text.includes('BEGIN:VCALENDAR')) throw new Error('Not a valid iCal file');
+      const evs = parseIcal(text);
+      alert(`✓ Calendar loaded successfully! Found ${evs.length} total events.`);
+      ok = true;
+      break;
+    } catch(e) {
+      if (u === urls[urls.length - 1]) {
+        alert('✗ Failed: ' + e.message + '\n\nTry adding a CORS proxy URL such as: https://corsproxy.io/?');
+      }
+    }
+  }
+
+  btn.textContent = 'Test Calendar';
+  btn.disabled = false;
+}
+
+// ─────────────────────────────────────────────
+//  Triple-tap to open settings
+// ─────────────────────────────────────────────
+document.getElementById('clock-section').addEventListener('click', () => {
+  clockTapCount++;
+  // Flash feedback
+  const flash = document.createElement('div');
+  flash.className = 'tap-flash';
+  document.body.appendChild(flash);
+  setTimeout(() => flash.remove(), 300);
+
+  if (clockTapCount >= 3) {
+    clockTapCount = 0;
+    clearTimeout(clockTapTimer);
+    openSettings();
+  } else {
+    clearTimeout(clockTapTimer);
+    clockTapTimer = setTimeout(() => { clockTapCount = 0; }, 1500);
+  }
+});
+
+// Close settings on overlay click
+document.getElementById('settings-overlay').addEventListener('click', e => {
+  if (e.target === document.getElementById('settings-overlay')) closeSettings();
+});
+
+// Close on Escape
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeSettings();
+});
+
+// ─────────────────────────────────────────────
+//  Init
+// ─────────────────────────────────────────────
+loadSettings();
+applySettings();
+tickClock();
+setInterval(tickClock, 1000);
+
+// Render every minute to keep status current
+setInterval(() => { if (events.length) renderAll(); }, 60000);
+
+// Initial load
+fetchCalendar();
+startRefresh();
+</script>
+
+</body>
+</html>
